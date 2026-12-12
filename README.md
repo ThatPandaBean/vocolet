@@ -2,6 +2,8 @@
 
 Record your voice and download it. Nothing is uploaded.
 
+**Try it: https://vocolet.vercel.app**
+
 ## Run
 
 - **Web:** open `index.html` in Edge, Chrome or Firefox.
