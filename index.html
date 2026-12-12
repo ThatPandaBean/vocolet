@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- default-src 'none' means this page cannot fetch or send anything, anywhere. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src blob:; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vocolet voice recorder</title>
+<meta name="description" content="Record your voice and download it. Runs in your browser; nothing is uploaded.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234a66ee'/%3E%3Cpath d='M11 15v12M21.5 22v18M32 32v19M42.5 22v18M53 15v12' stroke='%23fff' stroke-width='8' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #0d0b16; --text: #f2f0f7; --muted: #a39fb4; --line: rgba(255,255,255,.12);
+    --glass: rgba(34,31,50,.62); --accent: #0a84ff; --accent-strong: #0066d6; --warn: #ffb4a8; --rec: #ff453a;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    color: var(--text); background: var(--bg);
+    background-image:
+      radial-gradient(60% 50% at 15% 85%, rgba(76,52,170,.45), transparent 70%),
+      radial-gradient(55% 45% at 85% 70%, rgba(150,44,120,.35), transparent 70%),
+      radial-gradient(50% 40% at 70% 10%, rgba(22,88,180,.30), transparent 70%);
+    background-attachment: fixed;
+    display: flex; flex-direction: column; align-items: center; padding: 28px 16px 40px;
+  }
+  header, main { width: min(640px, 100%); }
+  header { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  header > svg { width: 56px; height: 56px; flex: none; }
+  .title { flex: 1; min-width: 180px; }
+  h1 { font-size: 1.75rem; line-height: 1.1; margin: 0 0 4px; letter-spacing: -.01em; }
+  .title p { margin: 0; color: var(--muted); }
+  main { margin-top: 24px; display: grid; gap: 16px; }
+  .card {
+    border-radius: 18px; padding: 24px 20px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--line);
+    backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  }
+  #card { position: relative; min-height: 260px; display: flex; flex-direction: column; justify-content: center; }
+  #card.over { box-shadow: inset 0 0 0 2px var(--accent); }
+  [data-view] { display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
+  [data-view] p { margin: 0; color: var(--muted); }
+
+  button {
+    font: inherit; font-weight: 600; font-size: .9rem; color: var(--text); background: rgba(255,255,255,.08);
+    border: 0; border-radius: 999px; padding: 9px 18px; cursor: pointer; display: inline-flex;
+    align-items: center; justify-content: center; gap: 8px;
+  }
+  button:hover:not(:disabled) { background: rgba(255,255,255,.16); }
+  button:disabled { opacity: .4; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  button.primary { background: var(--accent-strong); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #0057b8; }
+  button.danger { color: var(--warn); }
+  .switch { display: flex; gap: 6px; }
+  .switch button[aria-pressed="true"] { background: rgba(10,132,255,.28); box-shadow: inset 0 0 0 1px var(--accent); }
+
+  #recBtn {
+    width: 112px; height: 112px; padding: 0; background: var(--accent-strong);
+    box-shadow: 0 0 0 10px rgba(10,132,255,.18), 0 20px 50px rgba(0,0,0,.45);
+  }
+  #recBtn:hover:not(:disabled) { background: #0057b8; }
+  #recBtn svg { width: 48px; height: 48px; }
+
+  .timer { font-size: 2.6rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+  .state::before {
+    content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+    background: var(--rec); margin-right: 8px; animation: pulse 1.2s infinite;
+  }
+  .state.paused::before { background: var(--muted); animation: none; }
+  @keyframes pulse { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .state::before { animation: none; } }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+
+  #drop {
+    width: 100%; min-height: 200px; border-radius: 14px; border: 1.5px dashed rgba(255,255,255,.3);
+    flex-direction: column; font-weight: 400; background: transparent;
+  }
+  #drop strong { font-size: 1.15rem; }
+  #drop span { color: var(--muted); }
+
+  .transport { display: flex; gap: 12px; align-items: center; width: 100%; flex-wrap: wrap; justify-content: center; }
+  #playBtn { width: 52px; height: 52px; padding: 0; flex: none; }
+  #playBtn svg { width: 22px; height: 22px; fill: currentColor; }
+  .seekwrap { flex: 1; min-width: 180px; }
+  #seek {
+    --p: 0%; -webkit-appearance: none; appearance: none; width: 100%; height: 28px; margin: 0;
+    background: transparent; cursor: pointer; display: block;
+  }
+  #seek::-webkit-slider-runnable-track {
+    height: 6px; border-radius: 999px;
+    background: linear-gradient(to right, var(--accent) var(--p), rgba(255,255,255,.14) var(--p));
+  }
+  #seek::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 18px; height: 18px; margin-top: -6px;
+    border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.55);
+  }
+  #seek::-moz-range-track { height: 6px; border-radius: 999px; background: rgba(255,255,255,.14); }
+  #seek::-moz-range-progress { height: 6px; border-radius: 999px; background: var(--accent); }
+  #seek::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: #fff; }
+  .times { display: flex; justify-content: space-between; color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+
+  .save { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: center; width: 100%; }
+  .namebox {
+    display: flex; align-items: center; flex: 1; min-width: 240px; padding: 0 12px; border-radius: 10px;
+    background: rgba(255,255,255,.07); border: 1px solid var(--line);
+  }
+  .namebox:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #name { flex: 1; min-width: 0; font: inherit; color: inherit; background: none; border: 0; padding: 8px 0; outline: none; }
+  #ext { color: var(--muted); }
+
+  #gear { position: absolute; right: 10px; bottom: 10px; width: 38px; height: 38px; padding: 0; background: transparent; color: var(--muted); }
+  #gear svg { width: 20px; height: 20px; }
+  #card:has(#gear:not([hidden])) { padding-bottom: 52px; }
+  #msg { color: var(--warn); text-align: center; margin: 14px 0 0; overflow-wrap: anywhere; }
+  #msg:empty { margin: 0; }
+
+  .info h2 { font-size: 1rem; margin: 0 0 2px; }
+  .info p { margin: 0 0 14px; color: var(--muted); }
+  .info p:last-child { margin: 0; }
+  kbd { font: 600 .8rem ui-monospace, Consolas, monospace; padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; color: var(--text); }
+
+  dialog {
+    width: min(360px, calc(100% - 32px)); border: 0; border-radius: 18px; padding: 22px; color: var(--text);
+    background: #1d1930; box-shadow: 0 30px 80px rgba(0,0,0,.6), inset 0 0 0 1px var(--line);
+  }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+  dialog h2 { margin: 0 0 14px; font-size: 1.15rem; }
+  dialog label { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; cursor: pointer; }
+  dialog input {
+    -webkit-appearance: none; appearance: none; flex: none; position: relative; margin: 0; width: 40px; height: 22px;
+    border-radius: 999px; background: rgba(255,255,255,.2); cursor: pointer;
+  }
+  dialog input::before {
+    content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff;
+  }
+  dialog input:checked { background: var(--accent); }
+  dialog input:checked::before { left: 21px; }
+  dialog p { color: var(--muted); font-size: .85rem; }
+</style>
+</head>
+<body>
+<header>
+  <svg viewBox="0 0 64 64" aria-hidden="true">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f8bff"/><stop offset="1" stop-color="#7b3fe4"/></linearGradient></defs>
+    <rect width="64" height="64" rx="14" fill="url(#g)"/>
+    <path d="M11 15v12M21.5 22v18M32 32v19M42.5 22v18M53 15v12" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+  </svg>
+  <div class="title">
+    <h1>Vocolet</h1>
+    <p>Record your voice, then download it.</p>
+  </div>
+  <div class="switch" role="group" aria-label="Mode">
+    <button type="button" id="tabRec" aria-pressed="true">Record</button>
+    <button type="button" id="tabUp" aria-pressed="false">Upload</button>
+  </div>
+</header>
+
+<main>
+  <section class="card" id="card" aria-label="Recorder">
+    <div data-view="idle">
+      <button type="button" id="recBtn" aria-label="Start recording">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      </button>
+      <p>Press the button to start recording</p>
+    </div>
+
+    <div data-view="live" hidden>
+      <div class="state" id="liveState" aria-live="polite">Recording</div>
+      <div class="timer" id="timer" role="timer">00:00</div>
+      <div class="row">
+        <button type="button" id="pauseBtn">Pause</button>
+        <button type="button" id="stopBtn" class="primary">Stop</button>
+      </div>
+    </div>
+
+    <div data-view="busy" hidden>
+      <p id="busyText" role="status"></p>
+      <button type="button" id="cancelBtn">Cancel</button>
+    </div>
+
+    <div data-view="drop" hidden>
+      <button type="button" id="drop"><strong>Choose an audio file</strong><span>or drag one onto this card</span></button>
+      <input type="file" id="pick" accept="audio/*" hidden>
+    </div>
+
+    <div data-view="player" hidden>
+      <div class="transport">
+        <button type="button" id="againBtn">Record again</button>
+        <button type="button" id="playBtn" aria-label="Play"></button>
+        <div class="seekwrap">
+          <input type="range" id="seek" min="0" max="1" step="0.01" value="0" aria-label="Seek">
+          <div class="times"><span id="cur">00:00</span><span id="dur">00:00</span></div>
+        </div>
+      </div>
+      <div class="save">
+        <label for="name">File name</label>
+        <div class="namebox"><input type="text" id="name" autocomplete="off" spellcheck="false"><span id="ext">.wav</span></div>
+        <button type="button" id="dlBtn" class="primary">Download</button>
+      </div>
+      <button type="button" id="delBtn" class="danger">Delete</button>
+    </div>
+
+    <p id="msg" role="alert"></p>
+    <button type="button" id="gear" aria-label="Recorder settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg>
+    </button>
+  </section>
+
+  <section class="card info" aria-label="About">
+    <h2>Disclaimer</h2>
+    <p>Recordings are not saved for you. Closing the page or a crash loses them, so download anything you care about.</p>
+    <h2>Privacy</h2>
+    <p>No account, no ads, no tracking. Your audio never leaves this device.</p>
+    <h2>Shortcuts</h2>
+    <p><kbd>R</kbd> starts or stops recording. <kbd>Space</kbd> plays or pauses.</p>
+  </section>
+</main>
+
+<dialog id="settings" aria-labelledby="setTitle">
+  <h2 id="setTitle">Recorder settings</h2>
+  <label>Remove background noise <input type="checkbox" role="switch" id="noise" checked></label>
+  <label>Auto adjust volume <input type="checkbox" role="switch" id="gain" checked></label>
+  <p>Changes apply to the next recording.</p>
+  <button type="button" id="doneBtn" class="primary">Done</button>
+</dialog>
+
+<audio id="audio" preload="metadata"></audio>
+
+<script>
+// ---- helpers (test.mjs runs everything between these two markers) ----
+// Mono 16-bit PCM WAV from samples in the range -1 to 1.
+function toWav(samples, rate) {
+  const bytes = samples.length * 2;
+  const v = new DataView(new ArrayBuffer(44 + bytes));
+  const text = (at, s) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF'); v.setUint32(4, 36 + bytes, true); text(8, 'WAVE');
+  text(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  text(36, 'data'); v.setUint32(40, bytes, true);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i] || 0));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return v.buffer;
+}
+
+// A file name Windows accepts, without the extension (it is added back on download).
+function safeName(typed, ext, fallback) {
+  let s = typed.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').trim();
+  if (ext && s.toLowerCase().endsWith(ext.toLowerCase())) s = s.slice(0, -ext.length);
+  return s.replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 120) || fallback;
+}
+
+function clockText(seconds) {
+  if (!Number.isFinite(seconds)) return '--:--';
+  const t = Math.floor(seconds), two = n => String(n).padStart(2, '0');
+  const h = Math.floor(t / 3600), rest = two(Math.floor(t / 60) % 60) + ':' + two(t % 60);
+  return h ? h + ':' + rest : rest;
+}
+
+function stamp(d) {
+  const two = n => String(n).padStart(2, '0');
+  return `vocolet-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`;
+}
+// ---- end helpers ----
+
+const $ = id => document.getElementById(id);
+const card = $('card'), audio = $('audio'), seek = $('seek'), nameBox = $('name'), settings = $('settings');
+const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+const PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
+
+let mode = 'record';   // record | upload
+let state = 'idle';    // idle | starting | live | saving | drop | player
+let session = 0;       // bumped to abandon a pending mic request or file open
+let clip = null;       // { url, ext, fallback, unsaved }
+let recorder = null, chunks = [], ticker = 0, before = 0, since = 0;
+
+const say = text => { $('msg').textContent = text; };
+
+function show(next) {
+  state = next;
+  const view = next === 'starting' || next === 'saving' ? 'busy' : next;
+  for (const el of document.querySelectorAll('[data-view]')) el.hidden = el.dataset.view !== view;
+  $('gear').hidden = !(mode === 'record' && (next === 'idle' || next === 'player'));
+  $('tabRec').disabled = $('tabUp').disabled = next === 'live' || next === 'saving';
+  $('busyText').textContent = next === 'starting' ? 'Waiting for the microphone...' : 'Preparing your recording...';
+  $('cancelBtn').hidden = next !== 'starting';
+  // If the focused control just disappeared, move to the new view's main one.
+  const active = document.activeElement;
+  if (active === document.body || (card.contains(active) && !active.checkVisibility())) {
+    ({ idle: $('recBtn'), starting: $('cancelBtn'), live: $('pauseBtn'), drop: $('drop'), player: $('playBtn') })[next]?.focus();
+  }
+}
+
+const discardOk = () => !clip?.unsaved || confirm('This recording has not been downloaded. Throw it away?');
+
+function clearClip() {
+  if (!clip) return;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  URL.revokeObjectURL(clip.url);
+  clip = null;
+}
+
+function load(blob, ext, fileName, unsaved) {
+  clearClip();
+  clip = { url: URL.createObjectURL(blob), ext, fallback: fileName, unsaved };
+  audio.src = clip.url;
+  nameBox.value = fileName;
+  $('ext').textContent = ext;
+  $('againBtn').textContent = mode === 'record' ? 'Record again' : 'Choose another';
+  $('playBtn').innerHTML = PLAY;
+  paint(0, NaN);
+  show('player');
+}
+
+// ---- recording ----
+const elapsed = () => (before + (recorder?.state === 'recording' ? performance.now() - since : 0)) / 1000;
+const tick = () => { $('timer').textContent = clockText(elapsed()); };
+
+function micProblem(error) {
+  return {
+    NotAllowedError: 'Microphone access is blocked. Allow it with the icon near the address bar or title bar, and check Windows Settings > Privacy & security > Microphone. Then try again.',
+    NotFoundError: 'No microphone was found. Plug one in or turn it on, then try again.',
+    NotReadableError: 'The microphone could not be opened. Close other apps that are using it, then try again.',
+    Unsupported: 'This browser cannot record here. Use a current Edge, Chrome or Firefox over https or localhost.',
+  }[error.name] || `Could not start recording (${error.name}). Check your microphone and try again.`;
+}
+
+async function start() {
+  if (mode !== 'record' || (state !== 'idle' && state !== 'player') || !discardOk()) return;
+  const back = state, mine = ++session;
+  say('');
+  audio.pause();
+  show('starting');
+  let stream;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw { name: 'Unsupported' };
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { noiseSuppression: $('noise').checked, autoGainControl: $('gain').checked, echoCancellation: false },
+    });
+    if (mine !== session) return stream.getTracks().forEach(t => t.stop());
+    chunks = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    recorder.onstop = () => finish(stream);
+    recorder.start(1000);
+  } catch (error) {
+    stream?.getTracks().forEach(t => t.stop());
+    if (mine !== session) return;
+    show(back);          // an earlier recording stays where it was
+    say(micProblem(error));
+    return;
+  }
+  stream.getAudioTracks()[0].onended = () => {
+    say('The microphone disconnected. What was recorded up to then is kept.');
+    stop();
+  };
+  clearClip();           // only now that the new recording is really running
+  before = 0;
+  since = performance.now();
+  $('pauseBtn').textContent = 'Pause';
+  $('liveState').textContent = 'Recording';
+  $('liveState').classList.remove('paused');
+  tick();
+  ticker = setInterval(tick, 200);
+  show('live');
+}
+
+function pause() {
+  if (state !== 'live' || recorder.state === 'inactive') return;
+  const pausing = recorder.state === 'recording';
+  if (pausing) { before += performance.now() - since; recorder.pause(); }
+  else { since = performance.now(); recorder.resume(); }
+  $('pauseBtn').textContent = pausing ? 'Resume' : 'Pause';
+  $('liveState').textContent = pausing ? 'Paused' : 'Recording';
+  $('liveState').classList.toggle('paused', pausing);
+  tick();
+}
+
+function stop() {
+  if (recorder && recorder.state !== 'inactive') recorder.stop();
+}
+
+// The recorder gives WebM or MP4 with no usable length, so convert to WAV once
+// and use that for both playback and download.
+// ponytail: decodes the whole recording in memory, fine up to roughly an hour; stream it if longer is needed.
+async function finish(stream) {
+  clearInterval(ticker);
+  stream.getTracks().forEach(t => t.stop());
+  show('saving');
+  const raw = new Blob(chunks, { type: recorder.mimeType });
+  chunks = [];
+  const fileName = stamp(new Date());
+  try {
+    if (!raw.size) throw new Error('empty');
+    const sound = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(await raw.arrayBuffer());
+    const mono = sound.getChannelData(0);
+    for (let c = 1; c < sound.numberOfChannels; c++) {
+      const other = sound.getChannelData(c);
+      for (let i = 0; i < mono.length; i++) mono[i] += (other[i] - mono[i]) / (c + 1);
+    }
+    if (!mono.length) throw new Error('empty');
+    load(new Blob([toWav(mono, sound.sampleRate)], { type: 'audio/wav' }), '.wav', fileName, true);
+  } catch (error) {
+    if (!raw.size || error.message === 'empty') {
+      show('idle');
+      say('Nothing was recorded. Try again.');
+      return;
+    }
+    // Never lose the audio: keep what the browser recorded.
+    load(raw, raw.type.includes('mp4') ? '.m4a' : '.webm', fileName, true);
+    say('Could not convert this recording to WAV, so Download saves it in the browser\'s own format.');
+  }
+}
+
+// ---- upload ----
+function openFiles(files) {
+  if (!files.length) return;
+  if (files.length > 1) return say('Choose one file at a time.');
+  const file = files[0];
+  if (!file.type.startsWith('audio/') && !/\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|weba)$/i.test(file.name)) {
+    return say(`"${file.name}" is not an audio file.`);
+  }
+  const mine = ++session, probe = new Audio(), url = URL.createObjectURL(file);
+  const [, base, ext = ''] = file.name.match(/^(.*?)(\.[^.]*)?$/s);
+  say('');
+  probe.onloadedmetadata = () => {
+    URL.revokeObjectURL(url);
+    if (mine === session) load(file, ext, base || 'audio', false);
+  };
+  probe.onerror = () => {
+    URL.revokeObjectURL(url);
+    if (mine === session) say(`"${file.name}" could not be played. It may be damaged or a format this browser does not support.`);
+  };
+  probe.preload = 'metadata';
+  probe.src = url;
+}
+
+// ---- player ----
+function paint(at, length) {
+  const known = Number.isFinite(length) && length > 0;
+  seek.disabled = !known;
+  seek.max = known ? length : 1;
+  seek.value = known ? at : 0;
+  seek.style.setProperty('--p', known ? (100 * at / length) + '%' : '0%');
+  seek.setAttribute('aria-valuetext', `${clockText(at)} of ${clockText(length)}`);
+  $('cur').textContent = clockText(at);
+  $('dur').textContent = clockText(length);
+}
+const repaint = () => { if (clip) paint(audio.currentTime, audio.duration); };
+
+function toggle() {
+  if (state !== 'player') return;
+  if (audio.paused) audio.play().catch(() => say('This audio could not be played.'));
+  else audio.pause();
+}
+
+let findingLength = false;
+audio.onloadedmetadata = () => {
+  // Some WebM files do not store their length. Seeking far past the end makes the browser work it out.
+  findingLength = audio.duration === Infinity;
+  if (findingLength) audio.currentTime = 1e9;
+  repaint();
+};
+audio.ondurationchange = () => {
+  if (findingLength && Number.isFinite(audio.duration)) { findingLength = false; audio.currentTime = 0; }
+  repaint();
+};
+audio.ontimeupdate = repaint;
+audio.onplay = () => { $('playBtn').innerHTML = PAUSE; $('playBtn').setAttribute('aria-label', 'Pause'); };
+audio.onpause = () => { $('playBtn').innerHTML = PLAY; $('playBtn').setAttribute('aria-label', 'Play'); };
+seek.oninput = () => { audio.currentTime = +seek.value; repaint(); };
+
+function download() {
+  const link = document.createElement('a');
+  link.href = clip.url;
+  link.download = safeName(nameBox.value, clip.ext, clip.fallback) + clip.ext;
+  link.click();
+  clip.unsaved = false;
+}
+
+function reset() {
+  clearClip();
+  say('');
+  show(mode === 'record' ? 'idle' : 'drop');
+}
+
+function setMode(next) {
+  if (next === mode || state === 'live' || state === 'saving' || !discardOk()) return;
+  session++;
+  mode = next;
+  $('tabRec').setAttribute('aria-pressed', next === 'record');
+  $('tabUp').setAttribute('aria-pressed', next === 'upload');
+  reset();
+}
+
+// ---- wiring ----
+$('tabRec').onclick = () => setMode('record');
+$('tabUp').onclick = () => setMode('upload');
+$('recBtn').onclick = start;
+$('pauseBtn').onclick = pause;
+$('stopBtn').onclick = stop;
+$('cancelBtn').onclick = () => { session++; show(clip ? 'player' : 'idle'); };
+$('drop').onclick = () => $('pick').click();
+$('pick').onchange = e => { openFiles(e.target.files); e.target.value = ''; };
+$('againBtn').onclick = () => mode === 'record' ? start() : $('pick').click();
+$('playBtn').onclick = toggle;
+$('dlBtn').onclick = download;
+$('delBtn').onclick = () => { if (discardOk()) reset(); };
+$('gear').onclick = () => settings.showModal();
+$('doneBtn').onclick = () => settings.close();
+nameBox.onkeydown = e => { if (e.key === 'Enter') download(); };
+
+// Without preventDefault a dropped file would replace the page, losing the recording.
+const hasFiles = e => e.dataTransfer.types.includes('Files');
+document.addEventListener('dragover', e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  card.classList.toggle('over', mode === 'upload' && card.contains(e.target));
+});
+document.addEventListener('dragleave', e => { if (!card.contains(e.relatedTarget)) card.classList.remove('over'); });
+document.addEventListener('drop', e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  card.classList.remove('over');
+  if (mode === 'upload') openFiles(e.dataTransfer.files);
+  else say('Switch to Upload to open a file.');
+});
+
+document.addEventListener('keydown', e => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || settings.open || e.target === nameBox) return;
+  if (e.key.toLowerCase() === 'r' && mode === 'record') {
+    e.preventDefault();
+    if (state === 'live') stop(); else start();
+  } else if (e.code === 'Space' && (state === 'live' || state === 'player') && !e.target.closest('button, input')) {
+    // A focused button or slider keeps its own Space behaviour.
+    e.preventDefault();
+    if (state === 'live') pause(); else toggle();
+  }
+});
+
+addEventListener('beforeunload', e => {
+  if (state === 'live' || state === 'saving' || clip?.unsaved) { e.preventDefault(); e.returnValue = ''; }
+});
+</script>
+</body>
+</html>
